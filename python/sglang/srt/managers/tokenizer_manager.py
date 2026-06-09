@@ -35,6 +35,7 @@ from http import HTTPStatus
 from typing import Any, Awaitable, Dict, List, Optional, Tuple, Union
 
 import fastapi
+import numpy as np
 import pybase64
 import torch
 import uvloop
@@ -751,7 +752,9 @@ class TokenizerManager(TokenizerControlMixin, TokenizerManagerScoreMixin):
                     "Please add `--disable-radix-cache` when you launch the server "
                     "if you want to use input_embeds as inputs."
                 )
-            input_embeds = obj.input_embeds
+            # Keep input embeddings as one ndarray through tokenizer IPC.
+            # This avoids pickling hundreds of thousands of Python floats.
+            input_embeds = np.asarray(obj.input_embeds, dtype=np.float32)
             input_ids = obj.input_ids
         elif obj.input_ids is not None:
             input_ids = obj.input_ids

@@ -1876,7 +1876,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
             if req.input_embeds is not None:
                 # Slice to match extend_input_len — PrefillAdder truncates
                 # fill_ids/extend_input_len on chunk overflow but not input_embeds.
-                input_embeds.extend(
+                input_embeds.append(
                     req.input_embeds[pre_len : pre_len + req.extend_input_len]
                 )
 
@@ -2012,8 +2012,12 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
         self.orig_seq_lens = orig_seq_lens_tensor
         self.out_cache_loc = out_cache_loc
         self.input_embeds = (
-            torch.tensor(input_embeds, pin_memory=_pin).to(
-                self.device, non_blocking=True
+            torch.from_numpy(
+                np.concatenate(
+                    [np.asarray(embed, dtype=np.float32) for embed in input_embeds]
+                )
+            ).to(
+                self.device, dtype=torch.bfloat16, non_blocking=True
             )
             if input_embeds
             else None

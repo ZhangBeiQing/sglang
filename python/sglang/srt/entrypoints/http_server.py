@@ -18,6 +18,7 @@ This file implements HTTP APIs for the inference engine via fastapi.
 """
 
 import asyncio
+import base64
 import dataclasses
 import logging
 import os
@@ -42,7 +43,9 @@ setattr(threading, "_register_atexit", lambda *args, **kwargs: None)
 
 
 import numpy as np
+import orjson
 import requests
+import torch
 import uvicorn
 import uvloop
 from fastapi import (
@@ -705,13 +708,33 @@ if os.environ.get("DUMPER_SERVER_PORT") == "reuse":
         return [x for result in results for x in result.response]
 
 
-# fastapi implicitly converts json in the request to obj (dataclass)
+_GENERATE_REQ_FIELDS = {f.name for f in dataclasses.fields(GenerateReqInput)}
+
+
+def _parse_generate_request(data: Dict[str, Any]) -> GenerateReqInput:
+    """Build a generate request without recursively validating large input embeds."""
+    if "input_embeds_b64_bf16" in data:
+        raw = base64.b64decode(data.pop("input_embeds_b64_bf16"))
+        shape = data.pop("input_embeds_shape")
+        i16 = np.frombuffer(raw, dtype=np.int16).reshape(shape).copy()
+        data["input_embeds"] = (
+            torch.from_numpy(i16).view(torch.bfloat16).float().tolist()
+        )
+    return GenerateReqInput(**{k: v for k, v in data.items() if k in _GENERATE_REQ_FIELDS})
+
+
 @app.api_route(
     "/generate",
     methods=["POST", "PUT"],
     response_class=SGLangORJSONResponse,
 )
-async def generate_request(obj: GenerateReqInput, request: Request):
+async def generate_request(request: Request):
+    """Handle a generate request received over HTTP."""
+    obj = _parse_generate_request(orjson.loads(await request.body()))
+    return await _handle_generate_request(obj, request)
+
+
+async def _handle_generate_request(obj: GenerateReqInput, request: Request):
     """Handle a generate request."""
     if obj.stream:
 
@@ -1843,7 +1866,7 @@ async def vertex_generate(vertex_req: VertexGenerateReqInput, raw_request: Reque
         image_data=image_data,
         **(vertex_req.parameters or {}),
     )
-    ret = await generate_request(req, raw_request)
+    ret = await _handle_generate_request(req, raw_request)
     if isinstance(ret, Response):
         return ret
     return ORJSONResponse({"predictions": ret})
