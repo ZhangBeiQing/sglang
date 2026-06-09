@@ -924,14 +924,13 @@ class Gemma4TextModel(PreTrainedModel):
         **kwargs,
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, List[torch.Tensor]], PPProxyTensors]:
         if self.pp_group.is_first_rank:
-            if (input_ids is None) ^ (input_embeds is not None):
-                raise ValueError(
-                    "You must specify exactly one of input_ids or inputs_embeds"
-                )
+            if input_ids is None and input_embeds is None:
+                raise ValueError("You must specify input_ids or input_embeds")
 
-            if input_ids is not None:
-                input_embeds = self.embed_tokens(input_ids)
+            if input_ids is not None and per_layer_inputs is None:
                 per_layer_inputs = self.get_per_layer_inputs(input_ids)
+            if input_embeds is None:
+                input_embeds = self.embed_tokens(input_ids)
             per_layer_inputs = self.project_per_layer_inputs(
                 input_embeds, per_layer_inputs
             )

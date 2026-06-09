@@ -590,10 +590,12 @@ class Gemma4ForConditionalGeneration(PreTrainedModel):
         is_last_rank = self.pp_group.is_last_rank
 
         # Only the first PP rank consumes input_ids/input_embeds; later stages
-        # receive activations through pp_proxy_tensors.
-        if is_first_rank and (input_ids is None) ^ (input_embeds is not None):
+        # receive activations through pp_proxy_tensors. Gemma4 NLA supplies
+        # both: external embeddings are the injected residual-stream input,
+        # while real token IDs are required to construct PLE.
+        if is_first_rank and input_ids is None and input_embeds is None:
             raise ValueError(
-                "You must specify exactly one of input_ids or inputs_embeds"
+                "You must specify input_ids, input_embeds, or both"
             )
 
         if envs.SGLANG_GEMMA_OUT_OF_PLACE_POSITION_MUTATION.get():
@@ -626,22 +628,38 @@ class Gemma4ForConditionalGeneration(PreTrainedModel):
                 mask_dtype=torch.bool,
             )
 
-        # general_mm_embed_routine already handles PP: it skips the embedding
-        # work on non-first ranks and forwards pp_proxy_tensors via **kwargs.
-        hidden_states = general_mm_embed_routine(
-            input_ids=input_ids,
-            forward_batch=forward_batch,
-            language_model=self.language_model,
-            data_embedding_funcs={
-                Modality.IMAGE: self.get_image_feature,
-                Modality.VIDEO: self.get_video_feature,
-                Modality.AUDIO: self.get_audio_feature,
-            },
-            positions=positions,
-            per_layer_inputs=per_layer_inputs,
-            pp_proxy_tensors=pp_proxy_tensors,
-            **kwargs,
-        )
+        if is_first_rank and input_embeds is not None:
+            if forward_batch.contains_mm_inputs():
+                raise ValueError(
+                    "External input_embeds cannot be combined with Gemma4 "
+                    "image/video/audio inputs."
+                )
+            hidden_states = self.language_model(
+                input_ids=None,
+                positions=positions,
+                forward_batch=forward_batch,
+                input_embeds=input_embeds,
+                per_layer_inputs=per_layer_inputs,
+                pp_proxy_tensors=pp_proxy_tensors,
+                **kwargs,
+            )
+        else:
+            # general_mm_embed_routine already handles PP: it skips the
+            # embedding work on non-first ranks and forwards pp_proxy_tensors.
+            hidden_states = general_mm_embed_routine(
+                input_ids=input_ids,
+                forward_batch=forward_batch,
+                language_model=self.language_model,
+                data_embedding_funcs={
+                    Modality.IMAGE: self.get_image_feature,
+                    Modality.VIDEO: self.get_video_feature,
+                    Modality.AUDIO: self.get_audio_feature,
+                },
+                positions=positions,
+                per_layer_inputs=per_layer_inputs,
+                pp_proxy_tensors=pp_proxy_tensors,
+                **kwargs,
+            )
 
         if not is_last_rank:
             # `hidden_states` is actually a PPProxyTensors flowing to the next

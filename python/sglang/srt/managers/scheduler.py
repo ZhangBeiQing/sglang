@@ -54,8 +54,19 @@ from sglang.srt.disaggregation.encode_receiver import create_mm_receiver
 from sglang.srt.disaggregation.prefill import (
     PrefillBootstrapQueue,
     SchedulerDisaggregationPrefillMixin,
-    maybe_release_metadata_buffer,
 )
+try:
+    from sglang.srt.disaggregation.prefill import maybe_release_metadata_buffer
+except ImportError:
+    # Compatibility with SGLang revisions before this helper was moved into
+    # prefill.py. Normal NLA rollout does not use disaggregated prefill, but
+    # scheduler import must still succeed when source revisions are mixed.
+    def maybe_release_metadata_buffer(req, allocator):
+        metadata_buffer_index = getattr(req, "metadata_buffer_index", -1)
+        if metadata_buffer_index >= 0:
+            allocator.free(metadata_buffer_index)
+            req.metadata_buffer_index = -1
+
 from sglang.srt.disaggregation.utils import (
     DisaggregationMode,
     MetadataBuffers,
@@ -1907,9 +1918,13 @@ class Scheduler(
         if session_id is None:
             # Normal non-session request
             if recv_req.input_embeds is not None:
-                # Generate fake input_ids based on the length of input_embeds
-                seq_length = len(recv_req.input_embeds)
-                recv_req.input_ids = array("q", [1]) * seq_length
+                # Most input-embeds requests do not carry token IDs, so create
+                # placeholders for scheduling. Gemma4 NLA requests carry real
+                # IDs as well because PLE depends on token identity; preserve
+                # those IDs instead of silently replacing them with ones.
+                if recv_req.input_ids is None:
+                    seq_length = len(recv_req.input_embeds)
+                    recv_req.input_ids = array("q", [1]) * seq_length
 
             if recv_req.bootstrap_port is None:
                 # Use default bootstrap port

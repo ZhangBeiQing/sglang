@@ -133,11 +133,15 @@ class HfModelConfigParser(ModelConfigParserBase):
         if config.model_type == "multi_modality":
             _set_architectures(config, "MultiModalityCausalLM")
 
-        if config.model_type in ("gemma4", "gemma4_assistant"):
+        if config.model_type in ("gemma4", "gemma4_assistant", "gemma4_text"):
             # Gemma4 configs use base attributes for SWA layers and `global_*`
             # variants for full-attention layers.  SGLang expects the opposite:
             # base = full-attention, `swa_*` = sliding-window overrides.
-            text_config = config.text_config
+            text_config = (
+                config.text_config
+                if config.model_type in ("gemma4", "gemma4_assistant")
+                else config
+            )
             global_head_dim = getattr(text_config, "global_head_dim", None)
             global_kv_heads = getattr(text_config, "num_global_key_value_heads", None)
 

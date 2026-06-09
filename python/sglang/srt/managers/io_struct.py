@@ -323,16 +323,19 @@ class GenerateReqInput(BaseReq):
 
     def _validate_inputs(self):
         """Validate that the input configuration is valid."""
-        if (
-            self.text is None and self.input_ids is None and self.input_embeds is None
-        ) or (
-            self.text is not None
-            and self.input_ids is not None
-            and self.input_embeds is not None
-        ):
+        if self.text is None and self.input_ids is None and self.input_embeds is None:
             raise ValueError(
                 "Either text, input_ids or input_embeds should be provided."
             )
+        if self.text is not None and (
+            self.input_ids is not None or self.input_embeds is not None
+        ):
+            raise ValueError("text cannot be combined with input_ids or input_embeds.")
+        if self.input_ids is not None and self.input_embeds is not None:
+            if len(self.input_ids) != len(self.input_embeds):
+                raise ValueError(
+                    "input_ids and input_embeds must have the same sequence length."
+                )
 
     def _determine_batch_size(self):
         """Determine if this is a single example or a batch and the batch size."""
@@ -344,6 +347,13 @@ class GenerateReqInput(BaseReq):
                 self.is_single = False
                 self.batch_size = len(self.text)
             self.input_embeds = None
+        elif self.input_embeds is not None:
+            if isinstance(self.input_embeds[0][0], float):
+                self.is_single = True
+                self.batch_size = 1
+            else:
+                self.is_single = False
+                self.batch_size = len(self.input_embeds)
         elif self.input_ids is not None:
             if len(self.input_ids) == 0:
                 raise ValueError("input_ids cannot be empty.")
@@ -353,14 +363,6 @@ class GenerateReqInput(BaseReq):
             else:
                 self.is_single = False
                 self.batch_size = len(self.input_ids)
-            self.input_embeds = None
-        else:
-            if isinstance(self.input_embeds[0][0], float):
-                self.is_single = True
-                self.batch_size = 1
-            else:
-                self.is_single = False
-                self.batch_size = len(self.input_embeds)
 
     def _handle_parallel_sampling(self):
         """Handle parallel sampling parameters and adjust batch size if needed."""
@@ -430,18 +432,21 @@ class GenerateReqInput(BaseReq):
             if not isinstance(self.text, list):
                 raise ValueError("Text should be a list for batch processing.")
             self.text = self.text * self.parallel_sample_num
-        elif self.input_ids is not None:
-            if not isinstance(self.input_ids, list) or not isinstance(
-                self.input_ids[0], list
-            ):
-                raise ValueError(
-                    "input_ids should be a list of lists for batch processing."
-                )
-            self.input_ids = self.input_ids * self.parallel_sample_num
-        elif self.input_embeds is not None:
-            if not isinstance(self.input_embeds, list):
-                raise ValueError("input_embeds should be a list for batch processing.")
-            self.input_embeds = self.input_embeds * self.parallel_sample_num
+        else:
+            if self.input_ids is not None:
+                if not isinstance(self.input_ids, list) or not isinstance(
+                    self.input_ids[0], list
+                ):
+                    raise ValueError(
+                        "input_ids should be a list of lists for batch processing."
+                    )
+                self.input_ids = self.input_ids * self.parallel_sample_num
+            if self.input_embeds is not None:
+                if not isinstance(self.input_embeds, list):
+                    raise ValueError(
+                        "input_embeds should be a list for batch processing."
+                    )
+                self.input_embeds = self.input_embeds * self.parallel_sample_num
 
     def _normalize_lora_paths(self, num):
         """Normalize LoRA paths for batch processing."""
